@@ -3566,6 +3566,56 @@
     }
 
   </script>
+<script>
+(function () {
+  const origSave = saveState;
+  let timer = null;
 
+  async function getUser(c) {
+    const { data } = await c.auth.getSession();
+    return data && data.session && data.session.user;
+  }
+
+  async function push() {
+    const c = getSupabaseClient(); if (!c) return;
+    const u = await getUser(c); if (!u) return;
+    await c.from('progress').upsert({
+      user_id: u.id,
+      data: { activeAccount: accountsStore.activeAccount, profiles: accountsStore.profiles },
+      updated_at: new Date().toISOString()
+    });
+  }
+
+  async function pull() {
+    const c = getSupabaseClient(); if (!c) return;
+    const u = await getUser(c); if (!u) return;
+    const { data: row } = await c.from('progress').select('data').eq('user_id', u.id).maybeSingle();
+    const r = row && row.data && row.data.profiles;
+    if (r && r[1] && r[2]) {
+      const remoteXp = (r[1].xp || 0) + (r[2].xp || 0);
+      const localXp = (accountsStore.profiles[1].xp || 0) + (accountsStore.profiles[2].xp || 0);
+      if (remoteXp > localXp) {
+        accountsStore.profiles[1] = normalizeProfile(r[1], 'Account 1');
+        accountsStore.profiles[2] = normalizeProfile(r[2], 'Account 2');
+        accountsStore.activeAccount = row.data.activeAccount === 2 ? 2 : 1;
+        state = accountsStore.profiles[accountsStore.activeAccount];
+        origSave(); renderPath(); refreshTopMetrics();
+        showSwitchToast('Progress restored from your Google account');
+        return;
+      }
+    }
+    push();
+  }
+
+  saveState = function () {
+    origSave();
+    clearTimeout(timer);
+    timer = setTimeout(push, 3000);
+  };
+
+  setTimeout(pull, 2500);
+  window.addEventListener('focus', () => setTimeout(pull, 800));
+})();
+</script>
   </body>
 </html>
